@@ -505,7 +505,7 @@ function renderThread() {
   inner.querySelectorAll('[data-approve]').forEach((b) => b.addEventListener('click', async () => {
     b.closest('.approval').querySelectorAll('button').forEach((x) => { x.disabled = true; });
     try { await api(`/api/approvals/${b.dataset.approve}`, { method: 'POST', body: { choice: b.dataset.choice } }); }
-    catch (err) { toast(err.message); }
+    catch (err) { toast(err.message); renderThread(); } // give the buttons back
   }));
   if (atBottom) inner.scrollTop = inner.scrollHeight;
 }

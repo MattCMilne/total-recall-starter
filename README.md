@@ -55,6 +55,7 @@ The app creates its tables on every start (safe to repeat) and answers health ch
 - [docs/CUSTOMIZE.md](docs/CUSTOMIZE.md): how to make it yours.
 - [docs/HOW-IT-WORKS.md](docs/HOW-IT-WORKS.md): how the pieces fit, for when you want to change things.
 - [docs/ENV.md](docs/ENV.md): every setting, and which ones are secrets.
+- [CHANGELOG.md](CHANGELOG.md): what has been fixed in this kit, and how to bring a fix into an app you already built.
 
 ## Rules this app keeps
 

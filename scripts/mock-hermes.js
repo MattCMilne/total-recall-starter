@@ -23,9 +23,11 @@ async function play(run) {
   await wait(150);
   if (/approval/i.test(run.input)) {
     run.status = 'waiting_for_approval';
-    push(run, { event: 'approval.request', request_id: `req_${run.id}`, description: 'Send an email to test@example.com', command: 'send_email test@example.com', choices: ['once', 'session', 'deny'] });
+    run.ask = { prompt_id: `req_${run.id}`, execution_generation: 1 };
+    push(run, { event: 'approval.request', kind: 'approval', ...run.ask, description: 'Send an email to test@example.com', command: 'send_email test@example.com', choices: ['once', 'session', 'deny'] });
     await new Promise((r) => { run.release = r; });
-    push(run, { event: 'approval.responded', choice: run.choice });
+    run.status = 'running';
+    push(run, { event: 'approval.settled', ...run.ask });
   }
   const answer = run.choice === 'deny'
     ? 'Okay, I did not send it.'
@@ -62,10 +64,14 @@ http.createServer(async (req, res) => {
     return;
   }
   if (req.method === 'POST' && parts[3] === 'approval') {
-    if (!run.release) return json(res, 409, { error: 'approval_not_pending' });
-    run.choice = JSON.parse(body).choice;
+    // As strict as the real one: exactly these three fields, and they must match the open request.
+    const b = JSON.parse(body || '{}');
+    if (Object.keys(b).sort().join() !== 'choice,execution_generation,request_id') return json(res, 400, { error: { code: 'invalid_params' } });
+    if (!run.release || b.request_id !== run.ask.prompt_id) return json(res, 409, { error: { code: 'approval_not_pending' } });
+    if (b.execution_generation !== run.ask.execution_generation) return json(res, 409, { error: { code: 'stale_generation' } });
+    run.choice = b.choice;
     const r = run.release; run.release = null; r();
-    return json(res, 200, { object: 'hermes.run.approval_response', choice: run.choice });
+    return json(res, 200, { run_id: run.id, status: 'resolved', prompt_id: run.ask.prompt_id });
   }
   if (req.method === 'POST' && parts[3] === 'stop') { push(run, { event: 'run.cancelled' }); return json(res, 200, { ok: true }); }
   if (req.method === 'GET' && parts.length === 3) return json(res, 200, { run_id: run.id, status: run.status, output: run.events.find((e) => e.event === 'run.completed')?.output });

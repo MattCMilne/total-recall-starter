@@ -9,6 +9,7 @@ import { getSettings } from './settings.js';
 
 const listeners = new Map(); // conversationId -> Set<fn(event)>
 const active = new Set();    // run ids this process is following
+const deciding = new Set();  // approval ids whose decision is on its way to Hermes
 
 export function subscribe(conversationId, fn) {
   if (!listeners.has(conversationId)) listeners.set(conversationId, new Set());
@@ -111,22 +112,35 @@ export function followRun(conversationId, messageId, runId) {
           publish(conversationId, { type: 'progress', id: messageId, label: `Using ${String(ev.tool || 'a tool').replace(/_/g, ' ')}` });
           break;
         case 'approval.request': {
-          const requestKey = ev.request_id || `seq-${ev.seq ?? Date.now()}`;
-          const summary = String(ev.description || ev.command || 'Your agent wants to take an action that needs your OK.').slice(0, 1200);
+          const requestId = ev.prompt_id || ev.request_id || null; // current Hermes calls it prompt_id
+          const requestKey = requestId || `seq-${ev.seq ?? Date.now()}`;
+          const generation = Number.isInteger(ev.execution_generation) ? ev.execution_generation : null;
+          // Why it needs an OK, then the exact action, so nobody approves something they can't see.
+          const full = [ev.description, ev.command].filter(Boolean).join('\n\n') || 'Your agent wants to take an action that needs your OK.';
+          const summary = full.length > 3000 ? `${full.slice(0, 3000)}\n\n[Cut off here. There is more that is not shown.]` : full;
           const choices = Array.isArray(ev.choices) && ev.choices.length ? ev.choices : ['once', 'deny'];
           const row = await one(
-            `INSERT INTO approvals (message_id, run_id, request_key, request_id, summary, choices)
-             VALUES ($1, $2, $3, $4, $5, $6)
-             ON CONFLICT (run_id, request_key) DO UPDATE SET summary = EXCLUDED.summary RETURNING *`,
-            [messageId, runId, requestKey, ev.request_id || null, summary, JSON.stringify(choices)]);
+            `INSERT INTO approvals (message_id, run_id, request_key, request_id, execution_generation, summary, choices)
+             VALUES ($1, $2, $3, $4, $5, $6, $7)
+             ON CONFLICT (run_id, request_key) DO UPDATE SET summary = EXCLUDED.summary, execution_generation = EXCLUDED.execution_generation RETURNING *`,
+            [messageId, runId, requestKey, requestId, generation, summary, JSON.stringify(choices)]);
           await q(`UPDATE messages SET status = 'waiting', updated_at = now() WHERE id = $1 AND status = 'running'`, [messageId]);
           publish(conversationId, { type: 'approval', id: messageId, approval: row });
           break;
         }
-        case 'approval.responded':
+        case 'approval.settled':     // current Hermes: decided, timed out, or answered somewhere else
+        case 'approval.responded': { // older Hermes
+          const requestId = ev.prompt_id || ev.request_id;
+          const open = requestId ? await one('SELECT id FROM approvals WHERE run_id = $1 AND request_id = $2 AND decision IS NULL', [runId, requestId]) : null;
+          if (open && !deciding.has(open.id)) {
+            // It ended without a tap here. Say so, instead of leaving buttons that no longer work.
+            const row = await one(`UPDATE approvals SET decision = 'expired', decided_at = now() WHERE id = $1 AND decision IS NULL RETURNING *`, [open.id]);
+            if (row) publish(conversationId, { type: 'approval', id: messageId, approval: row });
+          }
           await q(`UPDATE messages SET status = 'running', updated_at = now() WHERE id = $1 AND status = 'waiting'`, [messageId]);
           publish(conversationId, { type: 'message', id: messageId, status: 'running' });
           break;
+        }
         case 'run.completed':
           settled = true;
           await finish(conversationId, messageId, 'done', ev.output ?? text);
@@ -186,7 +200,17 @@ export async function decideApproval(user, approvalId, choice) {
   if (!a) return { status: 404, body: { error: 'Approval not found.' } };
   if (a.decision) return { status: 409, body: { error: 'Already decided.', approval: a } };
   if (!a.choices.includes(choice)) return { status: 400, body: { error: 'That choice was not offered.' } };
-  const r = await answerApproval(a.run_id, choice, a.request_id);
+  if (deciding.has(a.id)) return { status: 409, body: { error: 'Your decision is already on its way.' } };
+  deciding.add(a.id);
+  try {
+    return await sendDecision(user, a, choice);
+  } finally {
+    deciding.delete(a.id);
+  }
+}
+
+async function sendDecision(user, a, choice) {
+  const r = await answerApproval(a.run_id, choice, a.request_id, a.execution_generation);
   if (!r.ok) {
     if (r.status === 409) {
       const row = await one(`UPDATE approvals SET decision = 'already settled', decided_at = now() WHERE id = $1 RETURNING *`, [a.id]);

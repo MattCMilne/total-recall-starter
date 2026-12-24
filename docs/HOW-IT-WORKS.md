@@ -52,7 +52,7 @@ This app on Railway (server/index.js) ── Postgres (your chats, projects, set
 
 ## Approvals
 
-Hermes sends `approval.request` when a tool needs your OK. The app saves it as a card with only the choices Hermes offered. Your click goes from the server to `POST /v1/runs/{id}/approval`, and the card then shows what you chose and when. A card is never shown unless Hermes asked, and nothing is approved automatically.
+Hermes sends `approval.request` when a tool needs your OK. The app saves it as a card with only the choices Hermes offered. The card shows why Hermes is asking and the exact command. Your click goes from the server to `POST /v1/runs/{id}/approval` with the request's id and its `execution_generation`, because current Hermes refuses a decision without them. The card then shows what you chose and when. If the request runs out of time, the card says so. A card is never shown unless Hermes asked, and nothing is approved automatically.
 
 ## Dashboard cards
 
