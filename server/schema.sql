@@ -63,7 +63,7 @@ CREATE TABLE IF NOT EXISTS approvals (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
   message_id uuid NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
   run_id text NOT NULL,
-  request_key text NOT NULL,                  -- the agent's request_id, or the event sequence when absent
+  request_key text NOT NULL,                  -- the agent's id for this request, or the event sequence when absent
   request_id text,
   summary text NOT NULL DEFAULT '',
   choices jsonb NOT NULL DEFAULT '[]'::jsonb,
@@ -72,6 +72,8 @@ CREATE TABLE IF NOT EXISTS approvals (
   created_at timestamptz NOT NULL DEFAULT now(),
   UNIQUE (run_id, request_key)
 );
+-- Current Hermes only accepts a decision that carries this number back.
+ALTER TABLE approvals ADD COLUMN IF NOT EXISTS execution_generation integer;
 
 CREATE TABLE IF NOT EXISTS dashboard_cards (
   user_id uuid NOT NULL REFERENCES users(id) ON DELETE CASCADE,

@@ -3,7 +3,9 @@
 //   POST /v1/runs                       start a run, returns run_id
 //   GET  /v1/runs/{id}/events           SSE: message.delta, tool.started, approval.request, run.completed ...
 //   GET  /v1/runs/{id}                  pollable status (used to reconcile after a restart)
-//   POST /v1/runs/{id}/approval         {choice, request_id}
+//   POST /v1/runs/{id}/approval         {choice, request_id, execution_generation}
+//                                       Current Hermes refuses anything but exactly these three.
+//                                       Its approval.request event calls the id prompt_id.
 //   POST /v1/runs/{id}/stop
 // The Hermes key never leaves this server.
 
@@ -72,8 +74,15 @@ export async function startRun({ input, sessionId, sessionKey, idempotencyKey, i
 
 export const getRun = (runId) => call('GET', `/v1/runs/${encodeURIComponent(runId)}`, undefined, { timeoutMs: 8000 });
 export const stopRun = (runId) => call('POST', `/v1/runs/${encodeURIComponent(runId)}/stop`, {});
-export const answerApproval = (runId, choice, requestId) =>
-  call('POST', `/v1/runs/${encodeURIComponent(runId)}/approval`, requestId ? { choice, request_id: requestId } : { choice });
+/** The decision exactly as Hermes wants it. Older versions send no generation, so it is left out for them. */
+export function approvalBody(choice, requestId, generation) {
+  const body = { choice };
+  if (requestId) body.request_id = requestId;
+  if (Number.isInteger(generation)) body.execution_generation = generation;
+  return body;
+}
+export const answerApproval = (runId, choice, requestId, generation) =>
+  call('POST', `/v1/runs/${encodeURIComponent(runId)}/approval`, approvalBody(choice, requestId, generation));
 
 /**
  * Reads the run's SSE stream and calls onEvent for every JSON event.

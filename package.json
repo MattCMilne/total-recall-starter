@@ -1,6 +1,6 @@
 {
   "name": "total-recall-starter",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "description": "Starter platform for the Total Recall program: dashboard, chat with your own Hermes, projects, texts and connections.",
   "type": "module",
